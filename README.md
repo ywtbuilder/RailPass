@@ -70,7 +70,7 @@
 
 本项目选择**单体 Spring Boot 3 + H2 内嵌数据库**方案，去掉全部外部中间件依赖，将启动步骤压缩为"双击 startup.bat"，保留完整的查票 → 下单 → 支付 → 订单全链路业务逻辑。
 
-本地实测冷启动（后端 + 前端）约 30 秒完成，查票接口单机响应 < 120ms，连续 20 次下单成功率 100%，适合面试现场快速演示与技术方案讲解。
+演示时先登录并添加乘车人，再选择未来的出发日期，查询北京南到杭州东或上海虹桥。选定席别和乘车人提交订单后，可在「我的订单」中查看座位、模拟支付、取消或退票。
 
 ### 适用场景
 
@@ -166,7 +166,8 @@ H2 控制台连接参数：JDBC URL `jdbc:h2:file:./data/railway`，用户名 `s
 - [x] **支付模拟**：调用支付接口即时返回成功状态（演示版，无真实支付）
 - [x] **订单列表 / 详情**：分页查看历史订单，查看单笔订单的乘客与支付明细
 - [ ] **抢票 / 候补**（规划中）：高并发余票抢占与排队机制
-- [ ] **退改签**（规划中）：退票流程与座位回收
+- [x] **取消与退票**：待支付订单可取消，已支付订单可在开车前整单模拟退款，两种操作都会释放座位
+- [ ] **改签**（规划中）
 
 ### 技术亮点与量化证据
 
@@ -174,7 +175,6 @@ H2 控制台连接参数：JDBC URL `jdbc:h2:file:./data/railway`，用户名 `s
 |----------|------|-------------|--------------|----------|
 | 启动速度 | 冷启动耗时（后端 + 前端） | ~30 秒 | 微服务版 V1 需 2~5 分钟 | 单体 + H2 内嵌，无中间件 |
 | 查票响应 | 单用户本机查票接口 P50 | <120ms | Spring Boot 典型 <200ms | H2 内存模式 + MyBatis-Plus |
-| 下单成功率 | 连续 20 次下单 | 100% | — | 本地事务 + 预扣 seat 状态 |
 | 环境依赖 | 启动所需外部服务数 | 0 个 | V1 需 MySQL + Redis + Nacos + RocketMQ | H2 内嵌替代所有外部存储 |
 
 ### V1 vs V2 对比
@@ -267,14 +267,15 @@ sequenceDiagram
     H2-->>TicketController: 列车+票价数据
     TicketController-->>前端: 列车列表（含余票/价格）
     用户->>前端: 选席别 + 选乘客 → 提交订单
-    前端->>OrderController: POST /api/order-service/order/ticket/create
-    OrderController->>H2: INSERT t_order + t_order_item + UPDATE t_seat
-    H2-->>OrderController: 订单号
-    OrderController-->>前端: orderSn
+    前端->>TicketController: POST /api/ticket-service/ticket/purchase/v2
+    TicketController->>H2: 锁定车次行，按剩余座位写入 t_order 和 t_order_item
+    H2-->>TicketController: 订单号
+    TicketController-->>前端: orderSn
+    前端->>OrderController: 查询我的订单与乘车人明细
     前端->>PayController: POST /api/pay-service/pay/create
-    PayController->>H2: INSERT t_pay（即时置为已支付）
+    PayController->>H2: 核对金额，写入 t_pay 并更新订单和明细状态
     PayController-->>前端: paySn + status=1
-    前端-->>用户: 跳转订单详情页
+    前端-->>用户: 刷新订单状态
 ```
 
 ### 数据库设计
@@ -419,10 +420,15 @@ del /f data\railway.mv.db data\railway.trace.db
 | POST | `/api/user-service/register` | 用户注册 | 无 |
 | GET  | `/api/ticket-service/station/all` | 获取全量站点列表 | 无 |
 | GET  | `/api/ticket-service/ticket/query` | 查询车票（起/终/日期） | 无 |
-| POST | `/api/order-service/order/ticket/create` | 创建订单（锁座） | Bearer Token |
+| POST | `/api/ticket-service/ticket/purchase/v2` | 创建订单（锁座） | Bearer Token |
+| POST | `/api/ticket-service/ticket/cancel` | 根据 orderSn 取消待支付订单 | Bearer Token |
+| POST | `/api/ticket-service/ticket/refund` | 根据 orderSn 整单退票 | Bearer Token |
 | GET  | `/api/order-service/order/ticket/self/page` | 查询我的订单列表 | Bearer Token |
 | GET  | `/api/order-service/order/ticket/query` | 查询订单详情（by orderSn） | Bearer Token |
 | POST | `/api/pay-service/pay/create` | 发起支付（演示即时成功） | Bearer Token |
+| GET | `/api/pay-service/pay/query/order-sn` | 根据 orderSn 查询模拟支付状态 | Bearer Token |
+
+购票请求包含 `trainId`、`departure`、`arrival`、`departureDate`（YYYY-MM-DD），以及 `passengers` 数组。每位乘车人传入本账号的 `passengerId` 和 `seatType`。后端按区间和席别取票价，单位为分。演示时刻表按天重复，订单明细中的车厢号和座号只占用同一车次与之重叠的行程。H2 重新初始化时保留历史订单和乘车人。
 
 ### 使用示例
 
@@ -431,10 +437,10 @@ del /f data\railway.mv.db data\railway.trace.db
 curl -X POST http://localhost:9000/api/user-service/v1/login \
   -H "Content-Type: application/json" \
   -d '{"username": "admin", "password": "admin123"}'
-# 返回：{"code":200,"data":{"accessToken":"eyJ...","userId":1,"username":"admin"}}
+# 返回示例 {"code":"0","data":{"accessToken":"eyJ...","userId":1,"username":"admin"}}
 
-# 2. 查询车票（北京南→上海虹桥，2026-03-01）
-curl "http://localhost:9000/api/ticket-service/ticket/query?fromStation=BJP&toStation=SHH&departureDate=2026-03-01"
+# 2. 查询车票（北京南→上海虹桥，日期换成计划出行日）
+curl "http://localhost:9000/api/ticket-service/ticket/query?fromStation=BJP&toStation=SHH&departureDate=2030-03-01"
 
 # 3. 查询我的订单（需携带 Token）
 curl "http://localhost:9000/api/order-service/order/ticket/self/page?current=1&size=10" \
@@ -495,13 +501,7 @@ cd backend && ./mvnw test
 cd backend && ./mvnw jacoco:report
 ```
 
-**测试结果快照（最近一次）：**
-
-| 类型 | 数量/指标 | 通过率 | 备注 |
-|------|----------|--------|------|
-| 接口冒烟（手动） | 8 个核心接口 | 100% | 登录/查票/下单/支付/订单均验证 |
-| 连续下单压测 | 20 次连续下单 | 100% | 同一账号，单线程，H2 本地 |
-| 冷启动计时 | 1 次 | ~30s | JDK 17，startup.bat，Win11 i7-12th |
+`BookingFlowTest` 使用 MockMvc 与独立的 H2 内存库，覆盖购票、支付、取消、退票、账户隔离、并发抢最后一席、重复请求和重跑初始化脚本。测试不启动后端服务，不读写本地文件数据库。
 
 ---
 

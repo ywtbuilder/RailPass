@@ -1,20 +1,6 @@
 -- H2 compatible schema
-DROP TABLE IF EXISTS t_pay;
-DROP TABLE IF EXISTS t_order_item;
-DROP TABLE IF EXISTS t_order;
-DROP TABLE IF EXISTS t_ticket;
-DROP TABLE IF EXISTS t_seat;
-DROP TABLE IF EXISTS t_carriage;
-DROP TABLE IF EXISTS t_train_station_relation;
-DROP TABLE IF EXISTS t_train_station_price;
-DROP TABLE IF EXISTS t_train_station;
-DROP TABLE IF EXISTS t_train;
-DROP TABLE IF EXISTS t_station;
-DROP TABLE IF EXISTS t_region;
-DROP TABLE IF EXISTS t_passenger;
-DROP TABLE IF EXISTS t_user;
 
-CREATE TABLE t_user (
+CREATE TABLE IF NOT EXISTS t_user (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(256) NOT NULL UNIQUE,
     password VARCHAR(512) NOT NULL,
@@ -29,7 +15,7 @@ CREATE TABLE t_user (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_passenger (
+CREATE TABLE IF NOT EXISTS t_passenger (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(256) NOT NULL,
     real_name VARCHAR(256),
@@ -44,7 +30,7 @@ CREATE TABLE t_passenger (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_region (
+CREATE TABLE IF NOT EXISTS t_region (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(64),
     full_name VARCHAR(64),
@@ -57,7 +43,7 @@ CREATE TABLE t_region (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_station (
+CREATE TABLE IF NOT EXISTS t_station (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     code VARCHAR(64),
     name VARCHAR(256),
@@ -69,7 +55,7 @@ CREATE TABLE t_station (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_train (
+CREATE TABLE IF NOT EXISTS t_train (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     train_number VARCHAR(256),
     train_type INT,
@@ -88,7 +74,7 @@ CREATE TABLE t_train (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_train_station (
+CREATE TABLE IF NOT EXISTS t_train_station (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     train_id BIGINT,
     station_id BIGINT,
@@ -105,7 +91,7 @@ CREATE TABLE t_train_station (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_train_station_price (
+CREATE TABLE IF NOT EXISTS t_train_station_price (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     train_id BIGINT,
     departure VARCHAR(64),
@@ -117,7 +103,7 @@ CREATE TABLE t_train_station_price (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_train_station_relation (
+CREATE TABLE IF NOT EXISTS t_train_station_relation (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     train_id BIGINT,
     departure VARCHAR(64),
@@ -133,7 +119,7 @@ CREATE TABLE t_train_station_relation (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_carriage (
+CREATE TABLE IF NOT EXISTS t_carriage (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     train_id BIGINT,
     carriage_number VARCHAR(64),
@@ -144,7 +130,7 @@ CREATE TABLE t_carriage (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_seat (
+CREATE TABLE IF NOT EXISTS t_seat (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     train_id BIGINT,
     carriage_number VARCHAR(64),
@@ -159,7 +145,7 @@ CREATE TABLE t_seat (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_ticket (
+CREATE TABLE IF NOT EXISTS t_ticket (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(256),
     train_id BIGINT,
@@ -172,7 +158,7 @@ CREATE TABLE t_ticket (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_order (
+CREATE TABLE IF NOT EXISTS t_order (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     order_sn VARCHAR(64) NOT NULL UNIQUE,
     user_id BIGINT,
@@ -194,7 +180,7 @@ CREATE TABLE t_order (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_order_item (
+CREATE TABLE IF NOT EXISTS t_order_item (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     order_sn VARCHAR(64),
     user_id BIGINT,
@@ -215,7 +201,7 @@ CREATE TABLE t_order_item (
     del_flag INT DEFAULT 0
 );
 
-CREATE TABLE t_pay (
+CREATE TABLE IF NOT EXISTS t_pay (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     order_sn VARCHAR(64),
     pay_sn VARCHAR(64),

@@ -1,6 +1,8 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue'
-import { fetchStationAll, fetchTicketSearch, fetchTrainStation } from '@/api'
+import { ref, onMounted, computed, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import Cookies from 'js-cookie'
+import { fetchStationAll, fetchTicketSearch, fetchTrainStation, fetchPassengerList, fetchBuyTicket } from '@/api'
 import dayjs from 'dayjs'
 
 const stations = ref([])
@@ -13,6 +15,19 @@ const searchResult = ref(null)
 const expandedTrain = ref(null)
 const trainStops = ref([])
 const loadingStops = ref(false)
+const router = useRouter()
+const booking = ref(null)
+const passengers = ref([])
+const selected = ref([])
+const submitting = ref(false)
+const error = ref('')
+
+watch([fromStation, toStation, departureDate], () => {
+  booking.value = null
+  searchResult.value = null
+  hasSearched.value = false
+  error.value = ''
+})
 
 // Seat type labels
 const seatTypeLabels = {
@@ -43,7 +58,7 @@ const trainTypeColors = {
 
 // Format price (分 -> 元)
 const formatPrice = (price) => {
-  return (price / 100).toFixed(1)
+  return (price / 100).toFixed(2)
 }
 
 onMounted(async () => {
@@ -53,7 +68,7 @@ onMounted(async () => {
       stations.value = res.data
     }
   } catch (e) {
-    console.error('Failed to load stations:', e)
+    error.value = '车站加载失败，请刷新后重试'
   }
 })
 
@@ -64,7 +79,13 @@ const swapStations = () => {
 }
 
 const handleSearch = async () => {
-  if (!fromStation.value || !toStation.value) return
+  if (!fromStation.value || !toStation.value || !departureDate.value) {
+    error.value = '请选择出发地、目的地和出发日期'
+    return
+  }
+  error.value = ''
+  booking.value = null
+  searchResult.value = null
   loading.value = true
   hasSearched.value = true
   expandedTrain.value = null
@@ -76,11 +97,59 @@ const handleSearch = async () => {
     })
     if (res.success) {
       searchResult.value = res.data
+    } else {
+      error.value = res.message
     }
   } catch (e) {
-    console.error('Search failed:', e)
+    error.value = '查询失败，请稍后重试'
   } finally {
     loading.value = false
+  }
+}
+
+const chooseSeat = async (train, seat) => {
+  if (!Cookies.get('token')) return router.push('/login')
+  submitting.value = true
+  error.value = ''
+  booking.value = null
+  selected.value = []
+  try {
+    const res = await fetchPassengerList()
+    if (!res.success) {
+      error.value = res.message
+      return
+    }
+    passengers.value = res.data
+    booking.value = { train, seat }
+  } catch {
+    error.value = '乘车人加载失败，请重试'
+  } finally {
+    submitting.value = false
+  }
+}
+
+const buy = async () => {
+  if (submitting.value || !booking.value || !selected.value.length) return
+  const { train, seat } = booking.value
+  submitting.value = true
+  error.value = ''
+  try {
+    const res = await fetchBuyTicket({
+      trainId: train.trainId,
+      departure: train.departure,
+      arrival: train.arrival,
+      departureDate: departureDate.value,
+      passengers: selected.value.map(passengerId => ({ passengerId, seatType: seat.type }))
+    })
+    if (res.success) {
+      await router.push('/orders')
+    } else {
+      error.value = res.message
+    }
+  } catch {
+    error.value = '提交结果未知，请先到我的订单核实'
+  } finally {
+    submitting.value = false
   }
 }
 
@@ -90,16 +159,17 @@ const toggleTrainStops = async (trainId) => {
     return
   }
   expandedTrain.value = trainId
+  trainStops.value = []
   loadingStops.value = true
   try {
     const res = await fetchTrainStation({ trainId })
-    if (res.success) {
+    if (res.success && expandedTrain.value === trainId) {
       trainStops.value = res.data
     }
   } catch (e) {
     console.error('Failed to load stops:', e)
   } finally {
-    loadingStops.value = false
+    if (expandedTrain.value === trainId) loadingStops.value = false
   }
 }
 
@@ -124,7 +194,7 @@ const trainList = computed(() => searchResult.value?.trainList || [])
             <!-- From Station -->
             <div class="search-field">
               <label class="search-label">出发地</label>
-              <select v-model="fromStation" class="search-select" id="from-station-select">
+              <select v-model="fromStation" :disabled="loading || submitting" class="search-select" id="from-station-select">
                 <option value="" disabled>选择出发城市</option>
                 <option v-for="s in stations" :key="s.code" :value="s.code">
                   {{ s.name }}
@@ -133,7 +203,7 @@ const trainList = computed(() => searchResult.value?.trainList || [])
             </div>
 
             <!-- Swap Button -->
-            <button class="swap-btn" @click="swapStations" title="交换出发到达" id="swap-stations-btn">
+            <button class="swap-btn" @click="swapStations" :disabled="loading || submitting" title="交换出发到达" id="swap-stations-btn">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="m7 16-4-4 4-4"/>
                 <path d="M3 12h18"/>
@@ -144,7 +214,7 @@ const trainList = computed(() => searchResult.value?.trainList || [])
             <!-- To Station -->
             <div class="search-field">
               <label class="search-label">目的地</label>
-              <select v-model="toStation" class="search-select" id="to-station-select">
+              <select v-model="toStation" :disabled="loading || submitting" class="search-select" id="to-station-select">
                 <option value="" disabled>选择到达城市</option>
                 <option v-for="s in stations" :key="s.code" :value="s.code">
                   {{ s.name }}
@@ -155,11 +225,11 @@ const trainList = computed(() => searchResult.value?.trainList || [])
             <!-- Date -->
             <div class="search-field">
               <label class="search-label">出发日期</label>
-              <input type="date" v-model="departureDate" class="search-input" id="departure-date-input" />
+              <input type="date" v-model="departureDate" :min="dayjs().format('YYYY-MM-DD')" :disabled="loading || submitting" class="search-input" id="departure-date-input" />
             </div>
 
             <!-- Search Button -->
-            <button class="btn btn-primary btn-lg search-btn" @click="handleSearch" :disabled="loading" id="search-submit-btn">
+            <button class="btn btn-primary btn-lg search-btn" @click="handleSearch" :disabled="loading || submitting" id="search-submit-btn">
               <span v-if="!loading">查询车票</span>
               <span v-else class="search-loading">
                 <span class="spinner" style="width:18px;height:18px;border-width:2px"></span>
@@ -168,6 +238,7 @@ const trainList = computed(() => searchResult.value?.trainList || [])
             </button>
           </div>
         </div>
+        <p v-if="error && !booking" class="error" role="alert">{{ error }}</p>
       </div>
     </section>
 
@@ -178,7 +249,7 @@ const trainList = computed(() => searchResult.value?.trainList || [])
           <span v-if="trainList.length > 0">
             找到 <strong>{{ trainList.length }}</strong> 趟列车
           </span>
-          <span v-else-if="!loading">暂无符合条件的列车</span>
+          <span v-else-if="!loading && !error">暂无符合条件的列车</span>
         </h2>
       </div>
 
@@ -235,10 +306,30 @@ const trainList = computed(() => searchResult.value?.trainList || [])
                 <span class="seat-name">{{ seatTypeLabels[seat.type] || '其他' }}</span>
                 <span class="seat-price">¥{{ formatPrice(seat.price) }}</span>
                 <span class="seat-count" :class="{ 'seat-low': seat.quantity < 20 }">
-                  {{ seat.quantity > 0 ? seat.quantity + '张' : '无票' }}
+                  {{ train.saleStatus !== 0 ? '已停售' : seat.quantity > 0 ? seat.quantity + '张' : '无票' }}
                 </span>
+                <button class="btn btn-secondary" :disabled="!seat.quantity || submitting" @click="chooseSeat(train, seat)">预订</button>
               </div>
             </div>
+          </div>
+
+          <div v-if="booking?.train.trainId === train.trainId" class="booking">
+            <strong>{{ departureDate }} · {{ train.trainNumber }} · {{ seatTypeLabels[booking.seat.type] }}</strong>
+            <div class="choices">
+              <span v-if="!passengers.length">请先添加乘车人</span>
+              <label v-for="p in passengers" :key="p.id">
+                <input v-model="selected" type="checkbox" :value="p.id"
+                  :disabled="submitting || (!selected.includes(p.id) && selected.length >= booking.seat.quantity)" />
+                {{ p.realName }}（证件尾号 {{ p.idCard?.slice(-4) || '未填' }}）
+              </label>
+              <router-link to="/passengers" class="btn btn-ghost">管理乘车人</router-link>
+            </div>
+            <div class="choices">
+              <span>共 {{ selected.length }} 张，合计 ¥{{ formatPrice(booking.seat.price * selected.length) }}</span>
+              <button class="btn btn-primary" :disabled="submitting || !selected.length" @click="buy">提交订单</button>
+              <button class="btn btn-ghost" :disabled="submitting" @click="booking = null; error = ''">收起</button>
+            </div>
+            <p v-if="error" class="error" role="alert">{{ error }}</p>
           </div>
 
           <!-- Expanded Stops -->
@@ -614,6 +705,14 @@ const trainList = computed(() => searchResult.value?.trainList || [])
 .seat-low {
   color: var(--c-warning);
 }
+
+/* -- Booking -- */
+.booking {
+  padding: var(--space-lg);
+  border-top: 1px solid var(--c-border);
+}
+.choices { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-md); margin-top: var(--space-md); }
+.error { color: var(--c-danger); margin-top: var(--space-sm); }
 
 /* -- Train Stops -- */
 .train-stops {

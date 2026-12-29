@@ -1,7 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import { fetchMyTicket } from '@/api'
-import Cookies from 'js-cookie'
+import { fetchMyTicket, fetchOrderBySn, fetchPay, fetchCancelTicket, fetchRefundTicket } from '@/api'
 import dayjs from 'dayjs'
 
 const orders = ref([])
@@ -9,6 +8,9 @@ const loading = ref(true)
 const currentPage = ref(1)
 const total = ref(0)
 const pageSize = 10
+const details = ref(null)
+const busy = ref(false)
+const error = ref('')
 
 const statusLabels = {
   0: '待支付',
@@ -32,6 +34,10 @@ const statusColors = {
 
 const loadOrders = async () => {
   loading.value = true
+  error.value = ''
+  orders.value = []
+  total.value = 0
+  details.value = null
   try {
     const res = await fetchMyTicket({
       current: currentPage.value,
@@ -40,11 +46,60 @@ const loadOrders = async () => {
     if (res.success) {
       orders.value = res.data?.records || []
       total.value = res.data?.total || 0
+    } else {
+      error.value = res.message
     }
   } catch (e) {
-    console.error('Failed to load orders:', e)
+    error.value = '订单加载失败，请重试'
   } finally {
     loading.value = false
+  }
+}
+
+const changePage = (step) => {
+  currentPage.value += step
+  loadOrders()
+}
+
+const showDetails = async (order) => {
+  if (details.value?.order.orderSn === order.orderSn) {
+    details.value = null
+    return
+  }
+  error.value = ''
+  busy.value = true
+  details.value = null
+  try {
+    const res = await fetchOrderBySn({ orderSn: order.orderSn })
+    if (res.success) {
+      details.value = res.data
+      Object.assign(order, res.data.order)
+    } else {
+      error.value = res.message
+    }
+  } catch {
+    error.value = '订单详情加载失败，请重试'
+  } finally {
+    busy.value = false
+  }
+}
+
+const amount = () => details.value.passengerDetails.reduce((sum, item) => sum + item.amount, 0)
+const price = cents => '¥' + (cents / 100).toFixed(2)
+
+const act = async (label, api) => {
+  if (busy.value || !confirm(`确认${label}？`)) return
+  const { orderSn } = details.value.order
+  busy.value = true
+  error.value = ''
+  try {
+    const res = await api({ orderSn, ...(api === fetchPay ? { totalAmount: amount(), channel: 0 } : {}) })
+    await loadOrders()
+    if (!res.success) error.value = res.message
+  } catch {
+    error.value = '操作结果未知，请刷新订单确认'
+  } finally {
+    busy.value = false
   }
 }
 
@@ -68,6 +123,9 @@ onMounted(loadOrders)
       <p class="page-subtitle">查看购票记录与订单状态</p>
     </div>
 
+    <p v-if="error" role="alert" style="color: var(--c-danger)">
+      {{ error }} <button class="btn btn-ghost" :disabled="busy" @click="loadOrders">刷新订单</button>
+    </p>
     <!-- Loading -->
     <div v-if="loading" class="loading-state">
       <span class="spinner"></span>
@@ -75,7 +133,7 @@ onMounted(loadOrders)
     </div>
 
     <!-- Empty State -->
-    <div v-else-if="orders.length === 0" class="empty-state animate-fade-in-up">
+    <div v-else-if="orders.length === 0 && !error" class="empty-state animate-fade-in-up">
       <div class="empty-icon">
         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9 15 3 3 3-3"/></svg>
       </div>
@@ -114,7 +172,31 @@ onMounted(loadOrders)
               <span class="route-time">{{ formatShortDate(order.arrivalTime) }}</span>
             </div>
           </div>
+          <button class="btn btn-secondary" :disabled="busy" @click="showDetails(order)">
+            {{ details?.order.orderSn === order.orderSn ? '收起' : order.status === 0 ? '查看并支付' : '查看详情' }}
+          </button>
         </div>
+        <div v-if="details?.order.orderSn === order.orderSn" class="details">
+          <p v-for="item in details.passengerDetails" :key="item.id">
+            {{ item.realName }} · {{ item.carriageNumber }} 车 {{ item.seatNumber }} 号 · {{ price(item.amount) }}
+          </p>
+          <p v-if="order.payTime">支付时间 {{ formatDate(order.payTime) }}</p>
+          <div class="actions">
+            <strong>合计 {{ price(amount()) }}</strong>
+            <template v-if="order.status === 0">
+              <button v-if="dayjs(order.departureTime).isAfter(dayjs())" class="btn btn-primary" :disabled="busy"
+                @click="act('模拟支付 ' + price(amount()), fetchPay)">模拟支付</button>
+              <button class="btn btn-secondary" :disabled="busy" @click="act('取消订单', fetchCancelTicket)">取消订单</button>
+            </template>
+            <button v-if="order.status === 10 && dayjs(order.departureTime).isAfter(dayjs())" class="btn btn-secondary"
+              :disabled="busy" @click="act('整单退票', fetchRefundTicket)">整单退票</button>
+          </div>
+        </div>
+      </div>
+      <div v-if="total > pageSize" class="actions">
+        <button class="btn btn-secondary" :disabled="busy || currentPage === 1" @click="changePage(-1)">上一页</button>
+        <span>{{ currentPage }} / {{ Math.ceil(total / pageSize) }}</span>
+        <button class="btn btn-secondary" :disabled="busy || currentPage * pageSize >= total" @click="changePage(1)">下一页</button>
       </div>
     </div>
   </div>
@@ -150,7 +232,7 @@ onMounted(loadOrders)
   display: flex; justify-content: space-between; align-items: center;
   margin-bottom: var(--space-md); padding-bottom: var(--space-md); border-bottom: 1px solid var(--c-border);
 }
-.order-meta { display: flex; align-items: center; gap: var(--space-sm); }
+.order-meta { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; overflow-wrap: anywhere; }
 .order-sn { font-size: 13px; font-family: var(--font-mono); color: var(--c-text-secondary); }
 .order-time { font-size: 12px; color: var(--c-text-muted); }
 
@@ -162,6 +244,8 @@ onMounted(loadOrders)
 .route-name { font-size: 15px; font-weight: 600; }
 .route-time { font-size: 12px; color: var(--c-text-muted); font-variant-numeric: tabular-nums; }
 .route-arrow { color: var(--c-text-muted); }
+.details { margin-top: var(--space-md); line-height: 1.8; }
+.actions { display: flex; gap: var(--space-md); align-items: center; flex-wrap: wrap; margin-top: var(--space-sm); }
 
 @media (max-width: 768px) {
   .order-header { flex-direction: column; align-items: flex-start; gap: var(--space-sm); }

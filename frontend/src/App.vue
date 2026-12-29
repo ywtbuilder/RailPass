@@ -8,7 +8,7 @@ const router = useRouter()
 const route = useRoute()
 
 const username = ref(Cookies.get('username') || '')
-const isLoggedIn = computed(() => !!Cookies.get('token'))
+const isLoggedIn = computed(() => !!username.value && !!Cookies.get('token'))
 const mobileMenuOpen = ref(false)
 
 const navItems = [

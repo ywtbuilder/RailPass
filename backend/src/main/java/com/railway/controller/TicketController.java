@@ -4,11 +4,14 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.railway.common.Result;
 import com.railway.entity.*;
 import com.railway.mapper.*;
-import lombok.Data;
+import com.railway.service.BookingService;
+import com.railway.service.BookingService.PurchaseRequest;
+import com.railway.service.OrderService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -22,7 +25,8 @@ public class TicketController {
     private final TrainStationMapper trainStationMapper;
     private final TrainStationPriceMapper trainStationPriceMapper;
     private final TrainStationRelationMapper trainStationRelationMapper;
-    private final CarriageMapper carriageMapper;
+    private final BookingService bookingService;
+    private final OrderService orderService;
 
     @GetMapping("/api/ticket-service/station/all")
     public Result<?> getAllStations() {
@@ -35,7 +39,7 @@ public class TicketController {
     public Result<?> queryTickets(
             @RequestParam String fromStation,
             @RequestParam String toStation,
-            @RequestParam String departureDate) {
+            @RequestParam LocalDate departureDate) {
 
         // Find station names by code
         Station from = stationMapper.selectOne(
@@ -113,8 +117,10 @@ public class TicketController {
             trainInfo.put("duration", String.format("%02d:%02d", hours, minutes));
             trainInfo.put("departureFlag", rel.getDepartureFlag());
             trainInfo.put("arrivalFlag", rel.getArrivalFlag());
-            trainInfo.put("saleStatus", train.getSaleStatus());
-            trainInfo.put("daysArrived", 0);
+            BookingService.Availability available = bookingService.availability(train, rel, departureDate);
+            trainInfo.put("saleStatus", available.onSale() ? 0 : 1);
+            trainInfo.put("daysArrived", rel.getArrivalTime().toLocalDate().toEpochDay()
+                    - rel.getDepartureTime().toLocalDate().toEpochDay());
 
             // Get prices for this route
             List<TrainStationPrice> prices = trainStationPriceMapper.selectList(
@@ -123,11 +129,6 @@ public class TicketController {
                             .eq(TrainStationPrice::getDeparture, rel.getDeparture())
                             .eq(TrainStationPrice::getArrival, rel.getArrival()));
 
-            // Get carriages for seat count
-            List<Carriage> carriages = carriageMapper.selectList(
-                    new LambdaQueryWrapper<Carriage>()
-                            .eq(Carriage::getTrainId, train.getId()));
-
             // Build seatClassList
             List<Map<String, Object>> seatClassList = new ArrayList<>();
             for (TrainStationPrice price : prices) {
@@ -135,12 +136,7 @@ public class TicketController {
                 seatClass.put("type", price.getSeatType());
                 seatClass.put("price", price.getPrice());
 
-                // Count available seats from carriages of this type
-                int quantity = carriages.stream()
-                        .filter(c -> Objects.equals(c.getCarriageType(), price.getSeatType()))
-                        .mapToInt(Carriage::getSeatCount)
-                        .sum();
-                seatClass.put("quantity", quantity);
+                seatClass.put("quantity", available.remaining(price.getSeatType()));
                 seatClass.put("candidate", false);
                 seatClassList.add(seatClass);
                 seatTypeSet.add(price.getSeatType());
@@ -205,30 +201,22 @@ public class TicketController {
     }
 
     @PostMapping("/api/ticket-service/ticket/purchase/v2")
-    public Result<?> purchaseTicket(@RequestBody PurchaseRequest req) {
-        // Simplified purchase - just return success with order SN
-        String orderSn = "OR" + System.currentTimeMillis();
-        Map<String, Object> result = new HashMap<>();
-        result.put("orderSn", orderSn);
-        return Result.success(result);
+    public Result<?> purchaseTicket(@RequestBody PurchaseRequest req, @RequestAttribute Long userId,
+                                    @RequestAttribute String username) {
+        return Result.success(Map.of("orderSn", bookingService.purchase(req, userId, username)));
     }
 
+    public record OrderRequest(String orderSn) {}
+
     @PostMapping("/api/ticket-service/ticket/cancel")
-    public Result<?> cancelTicket(@RequestBody Map<String, Object> req) {
+    public Result<?> cancelTicket(@RequestBody OrderRequest req, @RequestAttribute Long userId) {
+        orderService.cancel(req.orderSn(), userId);
         return Result.success(null);
     }
 
     @PostMapping("/api/ticket-service/ticket/refund")
-    public Result<?> refundTicket(@RequestBody Map<String, Object> req) {
+    public Result<?> refundTicket(@RequestBody OrderRequest req, @RequestAttribute Long userId) {
+        orderService.refund(req.orderSn(), userId);
         return Result.success(null);
-    }
-
-    @Data
-    public static class PurchaseRequest {
-        private String trainId;
-        private List<Map<String, Object>> passengers;
-        private String departure;
-        private String arrival;
-        private Integer chooseType;
     }
 }

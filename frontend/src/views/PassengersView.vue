@@ -8,6 +8,7 @@ const loading = ref(true)
 const showModal = ref(false)
 const editMode = ref(false)
 const saving = ref(false)
+const error = ref('')
 
 const idTypes = [
   { value: 0, label: '身份证' },
@@ -42,40 +43,45 @@ const loadPassengers = async () => {
     const res = await fetchPassengerList({ username })
     if (res.success) {
       passengers.value = res.data || []
+    } else {
+      error.value = res.message
     }
   } catch (e) {
-    console.error('Failed to load passengers:', e)
+    error.value = '无法加载乘车人，请稍后重试'
   } finally {
     loading.value = false
   }
 }
 
 const openAdd = () => {
+  error.value = ''
   resetForm()
   editMode.value = false
   showModal.value = true
 }
 
 const openEdit = (p) => {
+  error.value = ''
   form.value = { ...p }
   editMode.value = true
   showModal.value = true
 }
 
 const handleSave = async () => {
-  if (!form.value.realName) return
+  error.value = ''
   saving.value = true
   try {
-    if (editMode.value) {
-      await fetchEditPassenger(form.value)
-    } else {
-      await fetchAddPassenger(form.value)
+    const save = editMode.value ? fetchEditPassenger : fetchAddPassenger
+    const res = await save(form.value)
+    if (!res.success) {
+      error.value = res.message
+      return
     }
     showModal.value = false
     resetForm()
     await loadPassengers()
   } catch (e) {
-    console.error('Save failed:', e)
+    error.value = '保存失败，请稍后重试'
   } finally {
     saving.value = false
   }
@@ -84,10 +90,15 @@ const handleSave = async () => {
 const handleDelete = async (p) => {
   if (!confirm(`确认删除乘车人「${p.realName}」？`)) return
   try {
-    await fetchDeletePassenger({ id: p.id })
+    error.value = ''
+    const res = await fetchDeletePassenger({ id: p.id })
+    if (!res.success) {
+      error.value = res.message
+      return
+    }
     await loadPassengers()
   } catch (e) {
-    console.error('Delete failed:', e)
+    error.value = '删除失败，请稍后重试'
   }
 }
 
@@ -109,6 +120,7 @@ onMounted(loadPassengers)
       </div>
     </div>
 
+    <p v-if="error && !showModal" role="alert" style="color: var(--c-danger)">{{ error }}</p>
     <!-- Loading -->
     <div v-if="loading" class="loading-state">
       <span class="spinner"></span>
@@ -160,9 +172,10 @@ onMounted(loadPassengers)
           </div>
 
           <form @submit.prevent="handleSave" class="modal-form">
+            <p v-if="error" role="alert" style="color: var(--c-danger)">{{ error }}</p>
             <div class="input-group">
               <label class="input-label">姓名 *</label>
-              <input v-model="form.realName" type="text" class="input" placeholder="请输入真实姓名" />
+              <input v-model="form.realName" type="text" class="input" placeholder="请输入真实姓名" required />
             </div>
             <div class="form-row">
               <div class="input-group">
@@ -172,8 +185,8 @@ onMounted(loadPassengers)
                 </select>
               </div>
               <div class="input-group">
-                <label class="input-label">证件号码</label>
-                <input v-model="form.idCard" type="text" class="input" placeholder="请输入证件号码" />
+                <label class="input-label">证件号码 *</label>
+                <input v-model="form.idCard" type="text" class="input" placeholder="请输入证件号码" required />
               </div>
             </div>
             <div class="form-row">

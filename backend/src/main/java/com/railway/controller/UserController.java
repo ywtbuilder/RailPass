@@ -63,7 +63,7 @@ public class UserController {
     }
 
     @GetMapping("/api/user-service/query")
-    public Result<?> queryUser(@RequestParam String username) {
+    public Result<?> queryUser(@RequestAttribute String username) {
         User user = userMapper.selectOne(
                 new LambdaQueryWrapper<User>().eq(User::getUsername, username));
         if (user == null) {

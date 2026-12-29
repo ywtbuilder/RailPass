@@ -24,9 +24,6 @@ http.interceptors.response.use(
 // === User APIs ===
 export const fetchLogin = async (body) => {
     const { data } = await http.post('/api/user-service/v1/login', body)
-    if (data.data?.accessToken) {
-        http.defaults.headers.common['Authorization'] = data.data.accessToken
-    }
     return data
 }
 
@@ -47,7 +44,6 @@ export const fetchUserUpdate = async (body) => {
 
 export const fetchLogout = async () => {
     const { data } = await http.get('/api/user-service/logout')
-    http.defaults.headers.common['Authorization'] = null
     return data
 }
 
@@ -74,6 +70,11 @@ export const fetchBuyTicket = async (body) => {
 
 export const fetchCancelTicket = async (body) => {
     const { data } = await http.post('/api/ticket-service/ticket/cancel', body)
+    return data
+}
+
+export const fetchRefundTicket = async (body) => {
+    const { data } = await http.post('/api/ticket-service/ticket/refund', body)
     return data
 }
 
